@@ -1,0 +1,13 @@
+# ADDI x1, x0, 5
+#
+# Add 5 to register x0 (which is always 0), and store the result in register x1.
+# 
+# As a 32-bit number, it's 0x00500093:
+#
+#   imm [31:20]       rs1 [19:15]  funct3 [14:12]  rd [11:7]  opcode [6:0]
+#   000000000101      00000        000             00001      0010011
+#   = 5               = x0         = ADDI          = x1       = 0x13 (OP-IMM)
+#
+# In a file, it's written as 93 00 50 00 because RISC-V is little-endian.
+
+93 00 50 00
