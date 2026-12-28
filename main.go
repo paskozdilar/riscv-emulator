@@ -70,7 +70,8 @@ var (
 	GiB Unit = 1024 * MiB
 	TiB Unit = 1024 * GiB
 
-	RAMBase = uint64(0x8000_0000)
+	RAMBase  = uint64(0x8000_0000)
+	UARTBase = uint64(0x1000_0000)
 
 	ErrMemSize = errors.New("invalid memory size")
 )
@@ -276,6 +277,22 @@ func (m Memory) Load64(addr uint64) (val uint64, ok bool) {
 		return 0, false
 	}
 	return uint64(val1) | uint64(val2)<<32, true
+}
+
+func (m Memory) Store8(addr uint64, val uint8) (ok bool) {
+	if addr == UARTBase {
+		fmt.Printf("%c", val)
+		return true
+	}
+	if addr < RAMBase {
+		return false
+	}
+	addr -= RAMBase
+	if addr >= uint64(len(m)) {
+		return false
+	}
+	m[addr] = val
+	return true
 }
 
 // Inst represents a raw 32-bit RISC-V instruction.
