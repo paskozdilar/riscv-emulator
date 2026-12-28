@@ -217,14 +217,15 @@ func (m *Machine) Step() error {
 
 	// decode
 	opcode := inst.OpCode()
-	rd := inst.Rd()
-	rs1 := inst.Rs1()
 
 	// execute
 	switch opcode {
 	case OpImm:
-		funct3 := InstI(inst).Funct3()
-		imm := InstI(inst).Imm()
+		inst := InstI(inst)
+		funct3 := inst.Funct3()
+		imm := inst.Imm()
+		rd := inst.Rd()
+		rs1 := inst.Rs1()
 
 		switch funct3 {
 		case OpImmADDI:
@@ -233,6 +234,13 @@ func (m *Machine) Step() error {
 			}
 		default:
 			return fmt.Errorf("unimplemented funct3: %x", funct3)
+		}
+	case OpLUI:
+		inst := InstU(inst)
+		imm := inst.Imm()
+		rd := inst.Rd()
+		if rd != 0 {
+			m.X[rd] = uint64(imm)
 		}
 	default:
 		return fmt.Errorf("unimplemented opcode: %x", opcode)
@@ -305,27 +313,47 @@ func (m Memory) Store8(addr uint64, val uint8) (ok bool) {
 	return true
 }
 
-// Inst represents a raw 32-bit RISC-V instruction.
-type Inst uint32
-
-func (i Inst) OpCode() OpCode { return OpCode(i & 0x7f) }
-func (i Inst) Rd() uint8      { return uint8((i >> 7) & 0x1f) }
-func (i Inst) Funct3() uint8  { return uint8((i >> 12) & 0x7) }
-func (i Inst) Rs1() uint8     { return uint8((i >> 15) & 0x1f) }
-
+// OpCode is the 7-bit opcode field (bits [6:0]) present in every 32-bit
+// RISC-V instruction.
 type OpCode uint8
 
 const (
 	OpImm OpCode = 0x13
+	OpLUI OpCode = 0x37
 )
 
+// OpImmFunct3 is the 3-bit funct3 field for OP-IMM (0x13) instructions.
 type OpImmFunct3 uint8
 
 const (
 	OpImmADDI OpImmFunct3 = 0x0
 )
 
+// Inst represents a raw 32-bit RISC-V instruction.
+//
+// Bits [6:0] always hold the opcode.
+// The remaining bits depend on the instruction format (R, I, S, B, U, J).
+type Inst uint32
+
+func (i Inst) OpCode() OpCode { return OpCode(i & 0x7f) }
+func (i Inst) rd() uint8      { return uint8((i >> 7) & 0x1f) }
+func (i Inst) funct3() uint8  { return uint8((i >> 12) & 0x7) }
+func (i Inst) rs1() uint8     { return uint8((i >> 15) & 0x1f) }
+
+// InstI is an I-type instruction:
+//
+//	| imm[11:0] (31..20) | rs1 (19..15) | funct3 (14..12) | rd (11..7) | opcode (6..0) |
 type InstI Inst
 
-func (i InstI) Funct3() OpImmFunct3 { return OpImmFunct3(Inst(i).Funct3()) }
+func (i InstI) Rd() uint8           { return Inst(i).rd() }
+func (i InstI) Rs1() uint8          { return Inst(i).rs1() }
+func (i InstI) Funct3() OpImmFunct3 { return OpImmFunct3(Inst(i).funct3()) }
 func (i InstI) Imm() int64          { return int64(int32(i) >> 20) }
+
+// InstU is a U-type instruction:
+//
+//	| imm[31:12] (31..12) | rd (11..7) | opcode (6..0) |
+type InstU Inst
+
+func (i InstU) Rd() uint8  { return Inst(i).rd() }
+func (i InstU) Imm() int64 { return int64(int32(i & 0xffff_f000)) }
