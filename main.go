@@ -13,7 +13,7 @@ import (
 )
 
 func main() {
-	memsize := 2 * ByteSize(GiB)
+	memsize := 2 * MemSize(GiB)
 	debug := false
 
 	flag.Var(&memsize, "mem-size", "How much memory to use (e.g. 1GiB)")
@@ -25,7 +25,7 @@ func main() {
 	}
 	binpath := flag.Arg(0)
 
-	m := NewMachine(memsize)
+	m := NewMachine(WithMemSize(memsize))
 	if err := m.LoadProgram(binpath); err != nil {
 		fmt.Println("opening file:", err)
 		os.Exit(1)
@@ -56,7 +56,7 @@ func printUsage() {
 	flag.PrintDefaults()
 }
 
-type ByteSize int
+type MemSize int
 
 type Unit int
 
@@ -67,8 +67,9 @@ var (
 	GiB Unit = 1024 * MiB
 	TiB Unit = 1024 * GiB
 
-	RAMBase  = uint64(0x8000_0000)
-	UARTBase = uint64(0x1000_0000)
+	UARTBase       = uint64(0x1000_0000)
+	MemSizeDefault = uint64(0x2000_0000)
+	RAMBase        = uint64(0x8000_0000)
 
 	ErrMemSize = errors.New("invalid memory size")
 )
@@ -108,7 +109,7 @@ func (u *Unit) Set(value string) error {
 	return nil
 }
 
-func (bs *ByteSize) String() string {
+func (bs *MemSize) String() string {
 	unit := new(B)
 	num := *bs
 	for num > 1024 {
@@ -118,7 +119,7 @@ func (bs *ByteSize) String() string {
 	return fmt.Sprintf("%d%s", num, unit)
 }
 
-func (bs *ByteSize) Set(value string) error {
+func (bs *MemSize) Set(value string) error {
 	var (
 		num  int
 		unit Unit
@@ -150,7 +151,7 @@ func (bs *ByteSize) Set(value string) error {
 	}
 
 	// Assign to self
-	*bs = ByteSize(num * int(unit))
+	*bs = MemSize(num * int(unit))
 	return nil
 }
 
@@ -160,10 +161,22 @@ type Machine struct {
 	PC  uint64
 }
 
-func NewMachine(memSize ByteSize) *Machine {
-	return &Machine{
-		Mem: make(Memory, memSize),
-		PC:  RAMBase,
+func NewMachine(opts ...MachineOption) *Machine {
+	m := &Machine{PC: RAMBase}
+	for _, opt := range opts {
+		opt(m)
+	}
+	if m.Mem == nil {
+		m.Mem = make(Memory, MemSizeDefault)
+	}
+	return m
+}
+
+type MachineOption func(m *Machine)
+
+func WithMemSize(ms MemSize) MachineOption {
+	return func(m *Machine) {
+		m.Mem = make(Memory, ms)
 	}
 }
 
