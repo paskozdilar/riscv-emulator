@@ -232,6 +232,9 @@ func (m *Machine) Step() error {
 type Memory []byte
 
 func (m Memory) Load8(addr uint64) (val uint8, ok bool) {
+	if addr < RAMBase {
+		return 0, false
+	}
 	addr -= RAMBase
 	if addr >= uint64(len(m)) {
 		return 0, false
