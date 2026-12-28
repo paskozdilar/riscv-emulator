@@ -218,57 +218,72 @@ func (m *Machine) Step() error {
 
 	// decode
 	opcode := inst.OpCode()
+	rd := inst.Rd()
+	rs1 := inst.Rs1()
+	rs2 := inst.Rs2()
+	funct3 := inst.Funct3()
 
 	// execute
 	switch opcode {
-	case OpImm:
-		inst := InstI(inst)
-		funct3 := inst.Funct3()
-		imm := inst.Imm()
-		rd := inst.Rd()
-		rs1 := inst.Rs1()
-
-		switch funct3 {
-		case OpImmADDI:
+	case OpCodeLoad:
+		imm := inst.ImmI()
+		switch Funct3Load(funct3) {
+		case Funct3LoadLBU:
+			addr := m.X[rs1] + uint64(imm)
+			val, ok := m.Mem.Load8(addr)
+			if !ok {
+				return fmt.Errorf("load access fault at: 0x%x", addr)
+			}
+			if rd != 0 {
+				m.X[rd] = uint64(val)
+			}
+		default:
+			return fmt.Errorf("unimplemented funct3 %x for opcode %x", funct3, opcode)
+		}
+	case OpCodeImm:
+		imm := inst.ImmI()
+		switch Funct3Imm(funct3) {
+		case Funct3ImmADDI:
 			if rd != 0 {
 				m.X[rd] = m.X[rs1] + uint64(imm)
 			}
 		default:
-			return fmt.Errorf("unimplemented OpImm funct3: %x", funct3)
+			return fmt.Errorf("unimplemented funct3 %x for opcode %x", funct3, opcode)
 		}
-	case OpStore:
-		inst := InstS(inst)
-		funct3 := inst.Funct3()
-		rs1 := inst.Rs1()
-		rs2 := inst.Rs2()
-		imm := inst.Imm()
+	case OpCodeAUIPC:
+		imm := inst.ImmU()
+		if rd != 0 {
+			m.X[rd] = pcInst + uint64(imm)
+		}
+	case OpCodeStore:
+		imm := inst.ImmS()
 		addr := m.X[rs1] + uint64(imm)
-
-		switch funct3 {
-		case OpStoreSB:
+		switch Funct3Store(funct3) {
+		case Funct3StoreSB:
 			val := uint8(m.X[rs2])
 			if ok := m.Mem.Store8(addr, val); !ok {
 				return fmt.Errorf("store access fault at: 0x%x", addr)
 			}
 		default:
-			return fmt.Errorf("unimplemented OpStore funct3: %x", funct3)
+			return fmt.Errorf("unimplemented funct3 %x for opcode %x", funct3, opcode)
 		}
-	case OpLUI:
-		inst := InstU(inst)
-		imm := inst.Imm()
-		rd := inst.Rd()
+	case OpCodeLUI:
+		imm := inst.ImmU()
 		if rd != 0 {
 			m.X[rd] = uint64(imm)
 		}
-	case OpAUIPC:
-		inst := InstU(inst)
-		imm := inst.Imm()
-		rd := inst.Rd()
-		if rd != 0 {
-			m.X[rd] = pcInst + uint64(imm)
+	case OpCodeBranch:
+		imm := inst.ImmB()
+		switch Funct3Branch(funct3) {
+		case Funct3BranchBNE:
+			if m.X[rs1] != m.X[rs2] {
+				m.PC = pcInst + uint64(imm)
+			}
+		default:
+			return fmt.Errorf("unimplemented funct3 %x for opcode %x", funct3, opcode)
 		}
 	default:
-		return fmt.Errorf("unimplemented opcode: %x", opcode)
+		return fmt.Errorf("unimplemented opcode %x on address %x", opcode, pcInst)
 	}
 	return nil
 }
@@ -343,32 +358,52 @@ func (m Memory) Store8(addr uint64, val uint8) (ok bool) {
 type OpCode uint8
 
 const (
-	OpImm   OpCode = 0x13 // rd = rs1 <funct3> imm
-	OpAUIPC OpCode = 0x17 // rd = pcInst + imm
-	OpStore OpCode = 0x23 // mem[rs1 + imm] = rs2
-	OpLUI   OpCode = 0x37 // rd = imm (upper 20 bits, lower 12 bits zeroed)
+	OpCodeLoad   OpCode = 0x03 // LOAD    I-type  rd = mem[rs1 + imm]
+	OpCodeImm    OpCode = 0x13 // OP-IMM  I-type  rd = rs1 <funct3> imm
+	OpCodeAUIPC  OpCode = 0x17 // AUIPC   U-type  rd = pcInst + imm
+	OpCodeStore  OpCode = 0x23 // STORE   S-type  mem[rs1 + imm] = rs2
+	OpCodeLUI    OpCode = 0x37 // LUI     U-type  rd = imm (upper 20 bits, lower 12 bits zeroed)
+	OpCodeBranch OpCode = 0x63 // BRANCH  B-type  pc = pcInst + imm if rs1 <funct3> rs2
 )
 
-// OpImmFunct3 is the 3-bit funct3 field for OP-IMM (0x13) instructions.
+// Funct3Load is the 3-bit funct3 field for OP-LOAD (0x03)
 //
-// All instructions in this family compute rd = rs1 <funct3> imm
-type OpImmFunct3 uint8
+// All instructions under this major opcode compute rd = mem[rs1 + imm]
+type Funct3Load uint8
 
 const (
-	OpImmADDI OpImmFunct3 = 0x0 // Add immediate
+	Funct3LoadLBU Funct3Load = 0x4 // Load byte unsigned (8-bit, zero-extended)
 )
 
-// OpStoreFunct3 is the 3-bit funct3 field for the OP-STORE (0x23) instructions.
+// Funct3Imm is the 3-bit funct3 field for OP-IMM (0x13) instructions.
 //
-// All instructions in this family write mem[rs1 + imm] = rs2 (truncated to
+// All instructions under this major opcode compute rd = rs1 <funct3> imm
+type Funct3Imm uint8
+
+const (
+	Funct3ImmADDI Funct3Imm = 0x0 // Add immediate
+)
+
+// Funct3Store is the 3-bit funct3 field for the OP-STORE (0x23) instructions.
+//
+// All instructions under this major opcode write mem[rs1 + imm] = rs2 (truncated to
 // <funct3> width).
-type OpStoreFunct3 uint8
+type Funct3Store uint8
 
 const (
-	OpStoreSB OpStoreFunct3 = 0x0 // Store byte (8-bit)
-	OpStoreSH OpStoreFunct3 = 0x1 // Store half-word (16-bit)
-	OpStoreSW OpStoreFunct3 = 0x2 // Store word (32-bit)
-	OpStoreSD OpStoreFunct3 = 0x3 // Store double-word (64-bit)
+	Funct3StoreSB Funct3Store = 0x0 // Store byte (8-bit)
+	// Funct3StoreSH Funct3Store = 0x1 // Store half-word (16-bit)
+	// Funct3StoreSW Funct3Store = 0x2 // Store word (32-bit)
+	// Funct3StoreSD Funct3Store = 0x3 // Store double-word (64-bit)
+)
+
+// Funct3Branch is the 3-bit funct3 field for the BRANCH (0x63) instructions.
+//
+// All instructions under this major opcode set pc = pcInst + imm if rs1 <funct3> rs2
+type Funct3Branch uint8
+
+const (
+	Funct3BranchBNE Funct3Branch = 0x1 // Branch if not equal
 )
 
 // Inst represents a raw 32-bit RISC-V instruction.
@@ -388,44 +423,64 @@ const (
 type Inst uint32
 
 func (i Inst) OpCode() OpCode { return OpCode(i & 0x7f) }
-func (i Inst) rd() uint8      { return uint8((i >> 7) & 0x1f) }
-func (i Inst) funct3() uint8  { return uint8((i >> 12) & 0x7) }
-func (i Inst) rs1() uint8     { return uint8((i >> 15) & 0x1f) }
-func (i Inst) rs2() uint8     { return uint8((i >> 20) & 0x1f) }
+func (i Inst) Rd() uint8      { return uint8((i >> 7) & 0x1f) }
+func (i Inst) Funct3() uint8  { return uint8((i >> 12) & 0x7) }
+func (i Inst) Rs1() uint8     { return uint8((i >> 15) & 0x1f) }
+func (i Inst) Rs2() uint8     { return uint8((i >> 20) & 0x1f) }
 
-// InstI is an I-type (immediate) instruction:
+// ImmI returns a I-type (immediate) instruction.
+// It returns a 12-bit value:
 //
 //	imm[11:0]  [31:20] (12 bits)
-type InstI Inst
+func (i Inst) ImmI() int64 {
+	imm := i >> 20
+	return extendSigned(uint32(imm), 12)
+}
 
-func (i InstI) Rd() uint8           { return Inst(i).rd() }
-func (i InstI) Rs1() uint8          { return Inst(i).rs1() }
-func (i InstI) Funct3() OpImmFunct3 { return OpImmFunct3(Inst(i).funct3()) }
-func (i InstI) Imm() int64          { return int64(int32(i) >> 20) }
-
-// InstS is an S-type (store) instruction:
-//
-// Its 12-bit immediate is split into two parts so rs1, rs2 and funct3 stay in
-// their fixed bit positions:
+// ImmS returns a S-type (store) instruction.
+// It returns a 12-bit value:
 //
 //	imm[11:5]  [31:25] (7 bits)
 //	imm[4:0]   [11:7]  (5 bits)
-type InstS Inst
-
-func (i InstS) Rs1() uint8            { return Inst(i).rs1() }
-func (i InstS) Rs2() uint8            { return Inst(i).rs2() }
-func (i InstS) Funct3() OpStoreFunct3 { return OpStoreFunct3(Inst(i).funct3()) }
-func (i InstS) Imm() int64 {
-	imm11_5 := (i >> 25) & 0x7f
-	imm4_0 := (i >> 7) & 0x1f
+func (i Inst) ImmS() int64 {
+	imm11_5 := (i >> 25) & 0b1111111
+	imm4_0 := (i >> 7) & 0b11111
 	imm := (imm11_5 << 5) | imm4_0
-	return int64(int32(imm<<20) >> 20)
+	return extendSigned(uint32(imm), 12)
 }
 
-// InstU is a U-type (upper immediate) instruction:
+// ImmU returns a U-type (upper immediate) instruction.
+// It returns a 20-bit value:
 //
 //	imm[31:12]  [31:12] (20 bits)
-type InstU Inst
+func (i Inst) ImmU() int64 {
+	imm := i & 0xffff_f000
+	return extendSigned(uint32(imm), 32)
+}
 
-func (i InstU) Rd() uint8  { return Inst(i).rd() }
-func (i InstU) Imm() int64 { return int64(int32(i & 0xffff_f000)) }
+// ImmB returns a B-type (branch) instruction.
+// It returns a 13-bit value:
+//
+//	imm[12]    [31]        (1 bit)
+//	imm[10:5]  [30:25]     (6 bits)
+//	imm[4:1]   [11:8]      (4 bits)
+//	imm[11]    [7]         (1 bit)
+//	imm[0]     implicit 0  (1 bit)
+func (i Inst) ImmB() int64 {
+	imm12 := (i >> 31) & 0b1
+	imm10_5 := (i >> 25) & 0b11_1111
+	imm4_1 := (i >> 8) & 0b1111
+	imm11 := (i >> 7) & 0b1
+	imm := (imm12 << 12) |
+		(imm11 << 11) |
+		(imm10_5 << 5) |
+		(imm4_1 << 1)
+	return extendSigned(uint32(imm), 13)
+}
+
+// extendSigned extends an arbitraty-size value into int64, respecting the
+// negative sign.
+func extendSigned(val uint32, bits int) int64 {
+	shift := 32 - bits
+	return int64(int32(val<<shift) >> shift)
+}
