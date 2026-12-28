@@ -1,0 +1,122 @@
+# Print "Hello world!\n" to the terminal via UART.
+#
+# This time, instead of encoding each character in its own ADDI instruction, we
+# will use branching to print a string of characters from continuous memory.
+# To indicate the end of string, we will use a zero byte, C-style.
+#
+# We will use registers:
+# - x1 to store UART address
+# - x2 to store character address
+# - x3 to store character value
+#
+# Full program:
+#
+#  0x00: LUI 0x1, 0x10000     # x1 = 0x1000_0000 (UART address)
+#  0x04: AUIPC 0x2, 0x0       # x2 = pcInst
+#  0x08: ADDI 0x2, 0x2, 0x20  # x2 = x2 + 0x20
+#  0x0c: LBU 0x3, 0(0x2)      # x3 = mem[x2]
+#  0x10: BNE 0x3, 0x0, 0x08   # pc = pcInst + 0x08 if x3 != x0
+#  0x14: 0x0000_0000          # unimplemented
+#  0x18: SB 0x3, 0(0x1)       # mem[x1] = x3
+#  0x1c: ADDI 0x2, 0x2, 0x01  # x2 = x2 + 0x01
+#  0x20: BNE 0x1, 0x0, -0x14  # pc = pcInst - 0x14 if x1 != x0
+#  0x24: "Hello world\n\0"    # data
+
+# 0x00: LUI 0x1, 0x10000
+# Format: U
+# Syntax: LUI rd, imm
+# Layout:
+#  imm[31:12]            rd     opcode
+#  00010000000000000000  00001  0110111
+#  = 0x10000             = 0x1  = 0x37
+# Value: 0x100000b7
+b7 00 00 10
+
+# 0x04: AUIPC 0x2, 0x0
+# Format: U
+# Syntax: AUIPC rd, imm
+# Layout:
+#  imm[31:12]            rd     opcode
+#  00000000000000000000  00010  0010111
+#  = 0x0                 = 0x2  = 0x17
+# Value: 0x00000117
+17 01 00 00
+
+# 0x08: ADDI 0x2, 0x2, 0x20
+# Format: I
+# Syntax: ADDI rd, rs1, imm
+# Layout:
+#  imm[11:0]     rs1    funct3  rd     opcode
+#  000000100000  00010  000     00010  0010011
+#  = 0x20        = 0x2  = 0x0   = 0x2  = 0x13
+# Value: 0x02010113
+13 01 01 02
+
+# 0x0c: LBU x3, 0(x2)
+# Format: I
+# Syntax: LBU rd, imm(rs1)
+# Layout:
+#  imm[11:0]     rs1    funct3  rd     opcode
+#  000000000000  00010  100     00011  0000011
+#  = 0x0         = 0x2  = 0x4   = 0x3  = 0x03
+# Value: 0x00014183
+83 41 01 00
+
+# 0x10: BNE 0x3, 0x0, 0x08
+# Format: B
+# Syntax: BNE rs1, rs2, imm
+# Layout:
+#  imm[12]  imm[10:5]  rs2    rs1    funct3  imm[4:1]  imm[11]  opcode
+#  0        000000     00000  00011  001     0100      0        1100011
+#  = 0x0    = 0x0      = 0x0  = 0x3  = 0x1   = 0x4     = 0x0    = 0x63
+# Value: 0x00019463
+63 94 01 00
+
+# 0x14: 0x0000_0000
+00 00 00 00
+
+# 0x18: SB 0x3, 0(0x1)
+# Format: S
+# Syntax: SB rs2, imm(rs1)
+# Layout:
+#  imm[11:5]  rs2    rs1    funct3  imm[4:0]  opcode
+#  0000000    00011  00001  000     00000     0100011
+#  = 0x0      = 0x3  = 0x1  = 0x0   = 0x0     = 0x23
+# Value: 0x00308023
+23 80 30 00
+
+# 0x1c: ADDI 0x2, 0x2, 0x01
+# Format: I
+# Syntax: ADDI rd, rs1, imm
+# Layout:
+#  imm[11:0]     rs1    funct3  rd     opcode
+#  000000000001  00010  000     00010  0010011
+#  = 0x01        = 0x2  = 0x0   = 0x2  = 0x13
+# Value: 0x00110113
+13 01 11 00
+
+# 0x20: BNE 0x1, 0x0, -0x14
+# Format: B
+# Syntax: BNE rs1, rs2, imm
+# Layout:
+#  imm[12]  imm[10:5]  rs2    rs1    funct3  imm[4:1]  imm[11]  opcode
+#  1        111111     00000  00001  001     0110      1        1100011
+#  = 0x1    = 0x3f     = 0x0  = 0x1  = 0x1   = 0x6     = 0x1    = 0x63
+# Value: 0xfe0096e3
+e3 96 00 fe
+
+# 'H': 0x48
+# 'e': 0x65
+# 'l': 0x6c
+# 'o': 0x6f
+# ' ': 0x20
+# 'w': 0x77
+# 'r': 0x72
+# 'd': 0x64
+# '!': 0x21
+# '\n': 0x0a
+# '\0': 0x00
+48 65 6c 6c 6f  # "Hello"
+20              # " "
+77 6f 72 6c 64  # "world"
+21 0a 00        # "!\n\0"
