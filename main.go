@@ -13,9 +13,11 @@ import (
 )
 
 func main() {
-	MemSize := 2 * ByteSize(GiB)
+	memsize := 2 * ByteSize(GiB)
+	debug := false
 
-	flag.Var(&MemSize, "mem-size", "How much memory to use (e.g. 1GiB)")
+	flag.Var(&memsize, "mem-size", "How much memory to use (e.g. 1GiB)")
+	flag.BoolVar(&debug, "debug", debug, "Print PC, registers and memory at each step")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		printUsage()
@@ -23,27 +25,22 @@ func main() {
 	}
 	binpath := flag.Arg(0)
 
-	m := NewMachine(MemSize)
+	m := NewMachine(memsize)
 	if err := m.LoadProgram(binpath); err != nil {
 		fmt.Println("opening file:", err)
 		os.Exit(1)
 	}
 
 	for {
-		fmt.Println("PC:", m.PC-RAMBase)
+		// TODO: Remove when we have other way to debug
+		if debug {
+			m.DumpState(512)
+			os.Stdin.Read(make([]byte, 1))
+		}
 		if err := m.Step(); err != nil {
 			fmt.Println("runtime error:", err)
 			os.Exit(1)
 		}
-
-		fmt.Println("Registers:")
-		for i, xi := range m.X {
-			fmt.Printf("x[%d]: %d\n", i, xi)
-		}
-		fmt.Println("Memory:")
-		fmt.Print(hex.Dump(m.Mem[:64]))
-		var b [1]byte
-		os.Stdin.Read(b[:])
 	}
 }
 
@@ -192,6 +189,19 @@ func (m *Machine) LoadProgram(path string) error {
 		}
 		offset += n
 	}
+}
+
+func (m *Machine) DumpState(memrange uint64) {
+	// Print PC
+	fmt.Println("PC:", m.PC-RAMBase)
+	// Print Registers
+	fmt.Println("Registers:")
+	for i, xi := range m.X {
+		fmt.Printf("x[%d]: %d\n", i, xi)
+	}
+	// Dump memory (first 512 bytes)
+	fmt.Println("Memory:")
+	fmt.Print(hex.Dump(m.Mem[:memrange]))
 }
 
 // Step executes a single Fetch-Decode-Execute loop based on current value of
