@@ -233,7 +233,24 @@ func (m *Machine) Step() error {
 				m.X[rd] = m.X[rs1] + uint64(imm)
 			}
 		default:
-			return fmt.Errorf("unimplemented funct3: %x", funct3)
+			return fmt.Errorf("unimplemented OpImm funct3: %x", funct3)
+		}
+	case OpStore:
+		inst := InstS(inst)
+		funct3 := inst.Funct3()
+		rs1 := inst.Rs1()
+		rs2 := inst.Rs2()
+		imm := inst.Imm()
+		addr := m.X[rs1] + uint64(imm)
+
+		switch funct3 {
+		case OpStoreSB:
+			val := uint8(m.X[rs2])
+			if ok := m.Mem.Store8(addr, val); !ok {
+				return fmt.Errorf("store access fault at: 0x%x", addr)
+			}
+		default:
+			return fmt.Errorf("unimplemented OpStore funct3: %x", funct3)
 		}
 	case OpLUI:
 		inst := InstU(inst)
@@ -318,31 +335,58 @@ func (m Memory) Store8(addr uint64, val uint8) (ok bool) {
 type OpCode uint8
 
 const (
-	OpImm OpCode = 0x13
-	OpLUI OpCode = 0x37
+	OpImm   OpCode = 0x13 // rd = rs1 <funct3> imm
+	OpStore OpCode = 0x23 // mem[rs1 + imm] = rs2
+	OpLUI   OpCode = 0x37 // rd = imm (upper 20 bits, lower 12 bits zeroed)
 )
 
 // OpImmFunct3 is the 3-bit funct3 field for OP-IMM (0x13) instructions.
+//
+// All instructions in this family compute rd = rs1 <funct3> imm
 type OpImmFunct3 uint8
 
 const (
-	OpImmADDI OpImmFunct3 = 0x0
+	OpImmADDI OpImmFunct3 = 0x0 // Add immediate
+)
+
+// OpStoreFunct3 is the 3-bit funct3 field for the OP-STORE (0x23) instructions.
+//
+// All instructions in this family write mem[rs1 + imm] = rs2 (truncated to
+// <funct3> width).
+type OpStoreFunct3 uint8
+
+const (
+	OpStoreSB OpStoreFunct3 = 0x0 // Store byte (8-bit)
+	OpStoreSH OpStoreFunct3 = 0x1 // Store half-word (16-bit)
+	OpStoreSW OpStoreFunct3 = 0x2 // Store word (32-bit)
+	OpStoreSD OpStoreFunct3 = 0x3 // Store double-word (64-bit)
 )
 
 // Inst represents a raw 32-bit RISC-V instruction.
 //
-// Bits [6:0] always hold the opcode.
-// The remaining bits depend on the instruction format (R, I, S, B, U, J).
+// Bits [6:0] always hold the opcode. The remaining bits depend on the
+// instruction format (R, I, S, B, U, J), but always occupy fixed bit
+// positions:
+//
+//	opcode  [6:0]   (7 bits) - all formats
+//	rd      [11:7]  (5 bits) - R, I, U, J
+//	funct3  [14:12] (3 bits) - R, I, S, B
+//	rs1     [19:15] (5 bits) - R, I, S, B
+//	rs2     [24:20] (5 bits) - R, S, B
+//	funct7  [31:25] (7 bits) - R
+//
+// The remaining bits carry format-specific immediates.
 type Inst uint32
 
 func (i Inst) OpCode() OpCode { return OpCode(i & 0x7f) }
 func (i Inst) rd() uint8      { return uint8((i >> 7) & 0x1f) }
 func (i Inst) funct3() uint8  { return uint8((i >> 12) & 0x7) }
 func (i Inst) rs1() uint8     { return uint8((i >> 15) & 0x1f) }
+func (i Inst) rs2() uint8     { return uint8((i >> 20) & 0x1f) }
 
-// InstI is an I-type instruction:
+// InstI is an I-type (immediate) instruction:
 //
-//	| imm[11:0] (31..20) | rs1 (19..15) | funct3 (14..12) | rd (11..7) | opcode (6..0) |
+//	imm[11:0]  [31:20] (12 bits)
 type InstI Inst
 
 func (i InstI) Rd() uint8           { return Inst(i).rd() }
@@ -350,9 +394,28 @@ func (i InstI) Rs1() uint8          { return Inst(i).rs1() }
 func (i InstI) Funct3() OpImmFunct3 { return OpImmFunct3(Inst(i).funct3()) }
 func (i InstI) Imm() int64          { return int64(int32(i) >> 20) }
 
-// InstU is a U-type instruction:
+// InstS is an S-type (store) instruction:
 //
-//	| imm[31:12] (31..12) | rd (11..7) | opcode (6..0) |
+// Its 12-bit immediate is split into two parts so rs1, rs2 and funct3 stay in
+// their fixed bit positions:
+//
+//	imm[11:5]  [31:25] (7 bits)
+//	imm[4:0]   [11:7]  (5 bits)
+type InstS Inst
+
+func (i InstS) Rs1() uint8            { return Inst(i).rs1() }
+func (i InstS) Rs2() uint8            { return Inst(i).rs2() }
+func (i InstS) Funct3() OpStoreFunct3 { return OpStoreFunct3(Inst(i).funct3()) }
+func (i InstS) Imm() int64 {
+	imm11_5 := (i >> 25) & 0x7f
+	imm4_0 := (i >> 7) & 0x1f
+	imm := (imm11_5 << 5) | imm4_0
+	return int64(int32(imm<<20) >> 20)
+}
+
+// InstU is a U-type (upper immediate) instruction:
+//
+//	imm[31:12]  [31:12] (20 bits)
 type InstU Inst
 
 func (i InstU) Rd() uint8  { return Inst(i).rd() }
