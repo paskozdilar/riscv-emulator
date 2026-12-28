@@ -14,6 +14,7 @@ import (
 
 func main() {
 	MemSize := 2 * ByteSize(GiB)
+
 	flag.Var(&MemSize, "mem-size", "How much memory to use (e.g. 1GiB)")
 	flag.Parse()
 	if flag.NArg() != 1 {
@@ -22,51 +23,25 @@ func main() {
 	}
 	binpath := flag.Arg(0)
 
-	mem := Memory(make([]byte, MemSize))
-	x := [32]uint64{}
-	pc := RAMBase
-
-	if err := mem.ReadFileAt(binpath, 0); err != nil {
+	m := NewMachine(MemSize)
+	if err := m.LoadProgram(binpath); err != nil {
 		fmt.Println("opening file:", err)
+		os.Exit(1)
 	}
 
 	for {
-		// fetch
-		fmt.Println("PC:", pc-RAMBase)
-		inst := Inst(mem.Load32(pc))
-		pc += 4
-
-		// decode
-		opcode := inst.OpCode()
-		rd := inst.Rd()
-		rs1 := inst.Rs1()
-
-		// execute
-		switch opcode {
-		case OpImm:
-			funct3 := InstI(inst).Funct3()
-			imm := InstI(inst).Imm()
-
-			switch funct3 {
-			case OpImmADDI:
-				if rd != 0 {
-					x[rd] = x[rs1] + uint64(imm)
-				}
-			default:
-				fmt.Printf("unimplemented funct3: %x\n", funct3)
-				os.Exit(1)
-			}
-		default:
-			fmt.Printf("unimplemented opcode: %x\n", opcode)
+		fmt.Println("PC:", m.PC-RAMBase)
+		if err := m.Step(); err != nil {
+			fmt.Println("runtime error:", err)
 			os.Exit(1)
 		}
 
 		fmt.Println("Registers:")
-		for i, xi := range x {
+		for i, xi := range m.X {
 			fmt.Printf("x[%d]: %d\n", i, xi)
 		}
 		fmt.Println("Memory:")
-		fmt.Print(hex.Dump(mem[:64]))
+		fmt.Print(hex.Dump(m.Mem[:64]))
 		var b [1]byte
 		os.Stdin.Read(b[:])
 	}
@@ -181,43 +156,123 @@ func (bs *ByteSize) Set(value string) error {
 	return nil
 }
 
-type Memory []byte
+type Machine struct {
+	Mem Memory
+	X   [32]uint64
+	PC  uint64
+}
 
-func (m Memory) ReadFileAt(path string, offset uint64) error {
+func NewMachine(memSize ByteSize) *Machine {
+	return &Machine{
+		Mem: make(Memory, memSize),
+		PC:  RAMBase,
+	}
+}
+
+// LoadProgram reads file from path and loads it into memory.
+//
+// From the perspective of [Memory] Load* functions, the program will be loaded
+// at address
+// [RAMBase].
+func (m *Machine) LoadProgram(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	offset := 0
 	for {
-		n, err := f.Read(m[offset:])
+		n, err := f.Read(m.Mem[offset:])
 		if err == io.EOF {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		offset += uint64(n)
+		offset += n
 	}
 }
 
-func (m Memory) Load8(addr uint64) uint8 {
-	return m[addr-RAMBase]
+// Step executes a single Fetch-Decode-Execute loop based on current value of
+// [Machine.PC].
+func (m *Machine) Step() error {
+	// fetch
+	val, ok := m.Mem.Load32(m.PC)
+	if !ok {
+		return fmt.Errorf("load access fault at: 0x%x", m.PC)
+	}
+	inst := Inst(val)
+	m.PC += 4
+
+	// decode
+	opcode := inst.OpCode()
+	rd := inst.Rd()
+	rs1 := inst.Rs1()
+
+	// execute
+	switch opcode {
+	case OpImm:
+		funct3 := InstI(inst).Funct3()
+		imm := InstI(inst).Imm()
+
+		switch funct3 {
+		case OpImmADDI:
+			if rd != 0 {
+				m.X[rd] = m.X[rs1] + uint64(imm)
+			}
+		default:
+			return fmt.Errorf("unimplemented funct3: %x", funct3)
+		}
+	default:
+		return fmt.Errorf("unimplemented opcode: %x", opcode)
+	}
+	return nil
 }
 
-func (m Memory) Load16(addr uint64) uint16 {
-	return uint16(m.Load8(addr)) |
-		uint16(m.Load8(addr+1))<<8
+type Memory []byte
+
+func (m Memory) Load8(addr uint64) (val uint8, ok bool) {
+	addr -= RAMBase
+	if addr >= uint64(len(m)) {
+		return 0, false
+	}
+	return m[addr], true
 }
 
-func (m Memory) Load32(addr uint64) uint32 {
-	return uint32(m.Load16(addr)) |
-		uint32(m.Load16(addr+2))<<16
+func (m Memory) Load16(addr uint64) (val uint16, ok bool) {
+	val1, ok := m.Load8(addr)
+	if !ok {
+		return 0, false
+	}
+	val2, ok := m.Load8(addr + 1)
+	if !ok {
+		return 0, false
+	}
+	return uint16(val1) | uint16(val2)<<8, true
 }
 
-func (m Memory) Load64(addr uint64) uint64 {
-	return uint64(m.Load32(addr)) |
-		uint64(m.Load32(addr+4))<<32
+func (m Memory) Load32(addr uint64) (val uint32, ok bool) {
+	val1, ok := m.Load16(addr)
+	if !ok {
+		return 0, false
+	}
+	val2, ok := m.Load16(addr + 2)
+	if !ok {
+		return 0, false
+	}
+	return uint32(val1) | uint32(val2)<<16, true
+}
+
+func (m Memory) Load64(addr uint64) (val uint64, ok bool) {
+	val1, ok := m.Load32(addr)
+	if !ok {
+		return 0, false
+	}
+	val2, ok := m.Load32(addr + 4)
+	if !ok {
+		return 0, false
+	}
+	return uint64(val1) | uint64(val2)<<32, true
 }
 
 // Inst represents a raw 32-bit RISC-V instruction.
