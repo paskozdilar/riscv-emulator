@@ -213,6 +213,7 @@ func (m *Machine) Step() error {
 		return fmt.Errorf("load access fault at: 0x%x", m.PC)
 	}
 	inst := Inst(val)
+	pcInst := m.PC
 	m.PC += 4
 
 	// decode
@@ -258,6 +259,13 @@ func (m *Machine) Step() error {
 		rd := inst.Rd()
 		if rd != 0 {
 			m.X[rd] = uint64(imm)
+		}
+	case OpAUIPC:
+		inst := InstU(inst)
+		imm := inst.Imm()
+		rd := inst.Rd()
+		if rd != 0 {
+			m.X[rd] = pcInst + uint64(imm)
 		}
 	default:
 		return fmt.Errorf("unimplemented opcode: %x", opcode)
@@ -336,6 +344,7 @@ type OpCode uint8
 
 const (
 	OpImm   OpCode = 0x13 // rd = rs1 <funct3> imm
+	OpAUIPC OpCode = 0x17 // rd = pcInst + imm
 	OpStore OpCode = 0x23 // mem[rs1 + imm] = rs2
 	OpLUI   OpCode = 0x37 // rd = imm (upper 20 bits, lower 12 bits zeroed)
 )
