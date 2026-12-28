@@ -1,0 +1,87 @@
+# Print "Hi\n" to the terminal.
+#
+# RISC-V has no print instruction. Instead, our emulator maps simple UART
+# (serial output) at address 0x1000_0000. Writing a byte there prints it to
+# stdout.
+#
+# Full program:
+#
+#  LUI  x1, 0x10000   # x1 = 0x1000_0000 (UART address)
+#  ADDI x2, x0, 0x48  # x2 = 'H'
+#  SB   x2, 0(x1)     # write 'H' to UART
+#  ADDI x2, x0, 0x69  # x2 = 'i'
+#  SB   x2, 0(x1)     # write 'i' to UART
+#  ADDI x2, x0, 0x0a  # x2 = '\n'
+#  SB   x2, 0(x1)     # write '\n' to UART
+
+
+# 1) LUI x1, 0x10000
+#
+# Load 0x10000 into the upper 20 bits of x1 (lower 12 bits become 0),
+# giving x1 = 0x1000_0000 (the UART address).
+#
+# The 32-bit value of this instruction is 0x100000b7:
+#
+#  imm [31:12]           rd [11:7]  opcode [6:0]
+#  00010000000000000000  00001      0110111
+#  = 0x10000             = x1       = 0x37 (LUI)
+#
+# In a file, it's written as b7 00 00 10 because RISC-V is little-endian.
+b7 00 00 10
+
+# 2) ADDI x2, x0, 0x48
+#
+# Add zero (x0) to 0x48 and store it in x2, effectively giving x2 = 0x48.
+#
+# The 32-bit value of this instruction is 0x04800113:
+#
+#  imm [31:20]   rs1 [19:15]  funct3 [14:12]  rd [11:7]  opcode [6:0]
+#  000001001000  00000        000             00010      0010011
+#  = 0x48        = 0x0        = ADDI          = x2       = 0x13 (OP-IMM)
+#
+# In a file, it's written as 13 01 80 04.
+13 01 80 04
+
+# 3) SB x2, 0(x1)
+#
+# Store the value of x2 and write it to memory address 0 + x1, effectively
+# writing the value 0x48 ('H') to memory address 0x1000_0000 (UART).
+#
+# Since SB splits imm into two parts, we generally have to take care we put
+# proper bits in them. However, since we're writing to 0(x1), imm is 0.
+#
+# The 32-bit value of this instruction is 0x00208023:
+#
+#  imm[11:5] [31:25]  rs2 [24:20]  rs1 [19:15]  funct3 [14:12]  imm [4:0] [11:7] opcode [6:0]
+#  0000000            00010        00001        000             00000            0100011
+#  = 0x0              = x2         = x1         = 0x0 (SB)      = 0x0            = 0x23
+#
+# In a file, it's written as 23 80 20 00.
+23 80 20 00
+
+# 4) ADDI x2, x0, 0x69
+#
+# This instruction is the same as 2), with only the immediate value changing.
+# Since immediate is stored in top 3 hex digits, we only change:
+#
+#  0x04800113 -> 0x06900113
+#
+# In a file, it's written as 13 01 90 06.
+13 01 90 06
+
+# 5) SB x2, 0(x1)
+#
+# Exactly the same as 3).
+23 80 20 00
+
+# 6) ADDI x2, x0, 0x0a
+#
+# Similarly to 4), we swap top 3 hex digits of 2) to 0x0a:
+#
+#  0x04800113 -> 0x00a00113
+13 01 a0 00
+
+# 7) SB x2, 0(x1)
+#
+# Exactly the same as 3) and 5).
+23 80 20 00
