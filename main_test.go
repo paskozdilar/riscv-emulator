@@ -1,6 +1,8 @@
 package main_test
 
 import (
+	"encoding/binary"
+	"fmt"
 	"testing"
 
 	main "github.com/paskozdilar/riscv-emulator"
@@ -22,28 +24,62 @@ func TestLBU(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			val, rd, rs1 := tc.val, tc.rd, tc.rs1
 			base, offset := tc.base, tc.offset
+			funct3 := int(main.Funct3LoadLBU)
+			opcode := int(main.OpCodeLoad)
+			inst := encodeI(offset, rs1, funct3, rd, opcode)
+			instName := fmt.Sprintf("LBU x%d, %x(x%d)", rd, offset, rs1)
 
 			m := main.NewMachine(main.WithMemSize(4096))
 			m.X[rs1] = main.RAMBase + uint64(base)
 			m.X[rd] = uint64(val) ^ 0xffffffff
 			m.Mem[base+offset] = uint8(val)
-
-			// LBU x2, -128(x1)
-			funct3 := int(main.Funct3LoadLBU)
-			opcode := int(main.OpCodeLoad)
-			inst := encodeI(offset, rs1, funct3, rd, opcode)
-			for i := range 5 {
-				m.Mem[i] = uint8(inst & 0xff)
-				inst >>= 8
-			}
+			binary.LittleEndian.PutUint32(m.Mem, inst)
 
 			if err := m.Step(); err != nil {
-				t.Fatalf("error during machine step: %v", err)
+				t.Fatalf("%s: %v", instName, err)
 			}
 			if got, want := m.X[rd], uint64(val); got != want {
-				t.Fatalf("LBU x2, -128(x1), got: %d, want: %d", got, want)
+				t.Fatalf("%s, got: %d, want: %d", instName, got, want)
 			}
 		})
+	}
+}
+
+func TestLBUZeroDest(t *testing.T) {
+	base, offset := 0x100, 0
+	val, rd, rs1 := 42, 0, 1
+	funct3 := int(main.Funct3LoadLBU)
+	opcode := int(main.OpCodeLoad)
+	inst := encodeI(offset, rs1, funct3, rd, opcode)
+	instName := fmt.Sprintf("LBU x%d, %x(x%d)", rd, offset, rs1)
+
+	m := main.NewMachine(main.WithMemSize(4096))
+	m.X[rs1] = main.RAMBase + uint64(base)
+	m.Mem[base+offset] = uint8(val)
+	binary.LittleEndian.PutUint32(m.Mem, inst)
+
+	if err := m.Step(); err != nil {
+		t.Fatalf("%s: %v", instName, err)
+	}
+	if got, want := m.X[rd], uint64(0); got != want {
+		t.Fatalf("%s, got: %d, want: %d", instName, got, want)
+	}
+}
+
+func TestLBUOutOfBounds(t *testing.T) {
+	base, offset := 0, -0x100
+	rd, rs1 := 1, 2
+	funct3 := int(main.Funct3LoadLBU)
+	opcode := int(main.OpCodeLoad)
+	inst := encodeI(offset, rs1, funct3, rd, opcode)
+	instName := fmt.Sprintf("LBU x%d, %x(x%d)", rd, offset, rs1)
+
+	m := main.NewMachine(main.WithMemSize(4096))
+	m.X[rs1] = main.RAMBase + uint64(base)
+	binary.LittleEndian.PutUint32(m.Mem, inst)
+
+	if err := m.Step(); err == nil {
+		t.Fatalf("%s: want error, got nil", instName)
 	}
 }
 
