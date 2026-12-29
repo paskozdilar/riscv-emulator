@@ -381,9 +381,9 @@ type OpCode uint8
 const (
 	OpCodeLoad   OpCode = 0x03 // LOAD
 	OpCodeImm    OpCode = 0x13 // OP-IMM
-	OpCodeAUIPC  OpCode = 0x17 // AUIPC
+	OpCodeAUIPC  OpCode = 0x17 // AUIPC - Add upper immediate to PC
 	OpCodeStore  OpCode = 0x23 // STORE
-	OpCodeLUI    OpCode = 0x37 // LUI
+	OpCodeLUI    OpCode = 0x37 // LUI - Load upper immediate
 	OpCodeBranch OpCode = 0x63 // BRANCH
 )
 
@@ -464,7 +464,7 @@ func (i Inst) ImmS() int64 {
 }
 
 // ImmU returns a U-type (upper immediate) instruction.
-// It returns a 20-bit value:
+// It returns imm shifted and sign-extended:
 //
 //	imm[31:12]  [31:12] (20 bits)
 func (i Inst) ImmU() int64 {

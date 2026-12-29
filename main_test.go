@@ -24,6 +24,7 @@ func TestLBU(t *testing.T) {
 		{name: "zero offset", val: 42, rd: 1, rs1: 2, base: 0x200, offset: 0x0},
 		{name: "negative offset", val: 42, rd: 5, rs1: 6, base: 0x300, offset: -0x100},
 		{name: "high bits", val: 0xff, rd: 7, rs1: 8, base: 0x400, offset: -0x200},
+		{name: "same register", val: 42, rd: 9, rs1: 9, base: 0x500, offset: -0x300},
 	}
 
 	for _, tc := range tests {
@@ -79,17 +80,28 @@ func TestLBUZeroDest(t *testing.T) {
 // TestLBUOutOfBounds tests that out-of-bounds read returns an error.
 func TestLBUOutOfBounds(t *testing.T) {
 	opcode, funct3 := int(main.OpCodeLoad), int(main.Funct3LoadLBU)
-	base, offset := 0, -0x100
-	rd, rs1 := 1, 2
-	inst := encodeI(offset, rs1, funct3, rd, opcode)
-	instName := fmt.Sprintf("LBU x%d, %x(x%d)", rd, offset, rs1)
+	tests := []struct {
+		name         string
+		base, offset int
+	}{
+		{name: "under ram base", base: 0x100, offset: -0x200},
+		{name: "above mem size", base: MemSize - 0x100, offset: 0x200},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base, offset := tc.base, tc.offset
+			rd, rs1 := 1, 2
+			inst := encodeI(offset, rs1, funct3, rd, opcode)
+			instName := fmt.Sprintf("LBU x%d, %x(x%d)", rd, offset, rs1)
 
-	m := main.NewMachine(main.WithMemSize(MemSize))
-	m.X[rs1] = main.RAMBase + uint64(base)
-	binary.LittleEndian.PutUint32(m.Mem, inst)
+			m := main.NewMachine(main.WithMemSize(MemSize))
+			m.X[rs1] = main.RAMBase + uint64(base)
+			binary.LittleEndian.PutUint32(m.Mem, inst)
 
-	if err := m.Step(); err == nil {
-		t.Fatalf("%s: want error, got nil", instName)
+			if err := m.Step(); err == nil {
+				t.Fatalf("%s: want error, got nil", instName)
+			}
+		})
 	}
 }
 
@@ -106,6 +118,7 @@ func TestADDI(t *testing.T) {
 		{name: "identity", val: 67, rd: 1, rs1: 2, imm: 0},
 		{name: "positive", val: 67, rd: 1, rs1: 2, imm: 42},
 		{name: "negative", val: 42, rd: 3, rs1: 4, imm: -25},
+		{name: "same register", val: 42, rd: 9, rs1: 9, imm: 25},
 	}
 
 	for _, tc := range tests {
@@ -156,6 +169,65 @@ func TestADDIZeroDest(t *testing.T) {
 	}
 }
 
+// TestAUIPC tests basic operations of AUIPC.
+// Syntax: AUIPC rd, imm
+// Semantics: rd = pcInst + (imm << 12)
+func TestAUIPC(t *testing.T) {
+	opcode := int(main.OpCodeAUIPC)
+	tests := []struct {
+		name        string
+		pc, rd, imm int
+	}{
+		{name: "zero value", pc: 0x0, rd: 1, imm: 0x0},
+		{name: "with immediate", pc: 0x0, rd: 2, imm: 0x100},
+		{name: "with pc", pc: 0x200, rd: 3, imm: 0x0},
+		{name: "with both", pc: 0x300, rd: 4, imm: 0x400},
+		{name: "negative immediate", pc: 0x300, rd: 4, imm: -0x1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pc, rd, imm := tc.pc, tc.rd, tc.imm
+			val := main.RAMBase + uint64(pc) + uint64(imm)<<12
+			inst := encodeU(imm, rd, opcode)
+			instName := fmt.Sprintf("AUIPC x%d, %x", rd, imm)
+
+			m := main.NewMachine(main.WithMemSize(4096))
+			m.PC = main.RAMBase + uint64(pc)
+			binary.LittleEndian.PutUint32(m.Mem[pc:], inst)
+
+			pcInst := m.PC
+			if err := m.Step(); err != nil {
+				t.Fatalf("%s: %v", instName, err)
+			}
+			if got, want := m.X[rd], val; got != want {
+				t.Fatalf("%s, got: %x, want: %x", instName, got, want)
+			}
+			if got, want := m.PC, pcInst+4; got != want {
+				t.Fatalf("PC check, got: %x, want: %x", got, want)
+			}
+		})
+	}
+}
+
+// TestAUIPCZeroDest tests that AUIPC doesn't set x0.
+func TestAUIPCZeroDest(t *testing.T) {
+	opcode := int(main.OpCodeAUIPC)
+	pc, rd, imm := 0x500, 0, 0x600
+	inst := encodeU(imm, rd, opcode)
+	instName := fmt.Sprintf("AUIPC x%d, %x", rd, imm)
+
+	m := main.NewMachine(main.WithMemSize(4096))
+	m.PC = main.RAMBase + uint64(pc)
+	binary.LittleEndian.PutUint32(m.Mem[pc:], inst)
+
+	if err := m.Step(); err != nil {
+		t.Fatalf("%s: %v", instName, err)
+	}
+	if got, want := m.X[rd], uint64(0); got != want {
+		t.Fatalf("%s, got: %x, want: %x", instName, got, want)
+	}
+}
+
 // TestSB tests basic operations of SB.
 // Syntax: <op> rs2, imm(rs1)
 // Semantics: mem[rs1 + imm] = rs2 (8-bit)
@@ -169,7 +241,7 @@ func TestSB(t *testing.T) {
 		{name: "offset", val: 42, rs1: 1, rs2: 2, base: 0x100, offset: 0x100},
 		{name: "zero offset", val: 42, rs1: 3, rs2: 4, base: 0x200, offset: 0x0},
 		{name: "negative offset", val: 42, rs1: 5, rs2: 6, base: 0x300, offset: -0x100},
-		{name: "truncate", val: 0xffffffff, rs1: 7, rs2: 8, base: 0x400, offset: -0x200},
+		{name: "truncate", val: 0xaabbccff, rs1: 7, rs2: 8, base: 0x400, offset: -0x200},
 	}
 
 	for _, tc := range tests {
@@ -230,6 +302,65 @@ func TestSBOutOfBounds(t *testing.T) {
 	}
 }
 
+// TestLUI tests basic operations of LUI.
+// Syntax: LUI rd, imm
+// Semantics: rd = imm << 12
+func TestLUI(t *testing.T) {
+	opcode := int(main.OpCodeLUI)
+	tests := []struct {
+		name    string
+		rd, imm int
+	}{
+		{name: "positive", rd: 1, imm: 0x1},
+		{name: "negative", rd: 2, imm: -0x2},
+		{name: "zero", rd: 3, imm: 0x0},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			imm, rd := tc.imm, tc.rd
+			val := uint64(imm) << 12
+			inst := encodeU(imm, rd, opcode)
+			instName := fmt.Sprintf("LUI x%d, %x", rd, imm)
+
+			m := main.NewMachine(main.WithMemSize(MemSize))
+			if rd != 0 {
+				m.X[rd] = val ^ 0xffffffffffffffff
+			}
+			binary.LittleEndian.PutUint32(m.Mem, inst)
+
+			pcInst := m.PC
+			if err := m.Step(); err != nil {
+				t.Fatalf("%s: %v", instName, err)
+			}
+			if got, want := m.X[rd], val; got != want {
+				t.Fatalf("%s, got: %x, want: %x", instName, got, want)
+			}
+			if got, want := m.PC, pcInst+4; got != want {
+				t.Fatalf("PC check, got: %x, want: %x", got, want)
+			}
+		})
+	}
+}
+
+// TestLUIZeroDest tests that LUI doesn't set x0.
+func TestLUIZeroDest(t *testing.T) {
+	opcode := int(main.OpCodeLUI)
+	imm, rd := 0x400, 0
+	inst := encodeU(imm, rd, opcode)
+	instName := fmt.Sprintf("LUI x%d, %x", rd, imm)
+
+	m := main.NewMachine(main.WithMemSize(MemSize))
+	binary.LittleEndian.PutUint32(m.Mem, inst)
+
+	if err := m.Step(); err != nil {
+		t.Fatalf("%s: %v", instName, err)
+	}
+	if got, want := m.X[rd], uint64(0); got != want {
+		t.Fatalf("%s, got: %x, want: %x", instName, got, want)
+	}
+}
+
 // encodeI encodes an I-type instruction.
 //
 // Layout:
@@ -245,6 +376,20 @@ func encodeI(imm, rs1, funct3, rd, opcode int) uint32 {
 		uint32(funct3&0b0000_0111)<<12 |
 		uint32(rd&0b0001_1111)<<7 |
 		uint32(opcode&0b0111_1111)
+	return val
+}
+
+// encodeU encodes a U-type instruction.
+//
+// Layout:
+//
+//	imm[31:12]  [31:12] (20 bits)
+//	rd          [11:7]  (5 bits)
+//	opcode      [6:0]   (7 bits)
+func encodeU(imm, rd, opcode int) uint32 {
+	val := (uint32(imm)&0x000f_ffff)<<12 |
+		(uint32(rd)&0b0001_1111)<<7 |
+		(uint32(opcode) & 0b0111_1111)
 	return val
 }
 
