@@ -391,7 +391,7 @@ const (
 type Funct3Load uint8
 
 const (
-	Funct3LoadLBU Funct3Load = 0x4 // LBU - Load byte unsigned
+	Funct3LoadLBU Funct3Load = 0x4 // LBU - Load byte unsigned (zero-extend)
 )
 
 // Funct3Imm is the 3-bit funct3 field for OP-IMM (0x13) I-type instructions.

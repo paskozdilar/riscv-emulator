@@ -8,6 +8,9 @@ import (
 	main "github.com/paskozdilar/riscv-emulator"
 )
 
+// TestLBU tests basic operations of LBU.
+// Syntax: LBU rd, imm(rs1)
+// Semantics: rd = zero_extend(mem[rs1 + imm])
 func TestLBU(t *testing.T) {
 	opcode, funct3 := int(main.OpCodeLoad), int(main.Funct3LoadLBU)
 	tests := []struct {
@@ -18,7 +21,7 @@ func TestLBU(t *testing.T) {
 		{name: "offset", val: 42, rd: 3, rs1: 4, base: 0x100, offset: 0x100},
 		{name: "zero offset", val: 42, rd: 1, rs1: 2, base: 0x200, offset: 0x0},
 		{name: "negative offset", val: 42, rd: 5, rs1: 6, base: 0x300, offset: -0x100},
-		{name: "high bits", val: 0xff, rd: 7, rs1: 8, base: 0x500, offset: -0x200},
+		{name: "high bits", val: 0xff, rd: 7, rs1: 8, base: 0x400, offset: -0x200},
 	}
 
 	for _, tc := range tests {
@@ -44,6 +47,7 @@ func TestLBU(t *testing.T) {
 	}
 }
 
+// TestLBUZeroDest tests that LBU doesn't set x0.
 func TestLBUZeroDest(t *testing.T) {
 	opcode, funct3 := int(main.OpCodeLoad), int(main.Funct3LoadLBU)
 	base, offset := 0x100, 0
@@ -64,6 +68,7 @@ func TestLBUZeroDest(t *testing.T) {
 	}
 }
 
+// TestLBUOutOfBounds tests that out-of-bounds read returns an error.
 func TestLBUOutOfBounds(t *testing.T) {
 	opcode, funct3 := int(main.OpCodeLoad), int(main.Funct3LoadLBU)
 	base, offset := 0, -0x100
@@ -80,6 +85,9 @@ func TestLBUOutOfBounds(t *testing.T) {
 	}
 }
 
+// TestADDI tests basic operations of ADDI.
+// Syntax: ADDI rd, rs1, imm
+// Semantics: rd = rs1 + imm
 func TestADDI(t *testing.T) {
 	opcode, funct3 := int(main.OpCodeImm), int(main.Funct3ImmADDI)
 	tests := []struct {
@@ -114,6 +122,7 @@ func TestADDI(t *testing.T) {
 	}
 }
 
+// TestADDIZeroDest tests that ADDI doesn't set x0.
 func TestADDIZeroDest(t *testing.T) {
 	opcode, funct3 := int(main.OpCodeImm), int(main.Funct3ImmADDI)
 	val, rd, rs1 := 42, 0, 1
@@ -133,11 +142,96 @@ func TestADDIZeroDest(t *testing.T) {
 	}
 }
 
+// TestSB tests basic operations of SB.
+// Syntax: <op> rs2, imm(rs1)
+// Semantics: mem[rs1 + imm] = rs2 (8-bit)
+func TestSB(t *testing.T) {
+	opcode, funct3 := int(main.OpCodeStore), int(main.Funct3StoreSB)
+	tests := []struct {
+		name          string
+		val, rs1, rs2 int
+		base, offset  int
+	}{
+		{name: "offset", val: 42, rs1: 1, rs2: 2, base: 0x100, offset: 0x100},
+		{name: "zero offset", val: 42, rs1: 3, rs2: 4, base: 0x200, offset: 0x0},
+		{name: "negative offset", val: 42, rs1: 5, rs2: 6, base: 0x300, offset: -0x100},
+		{name: "truncate", val: 0xffffffff, rs1: 7, rs2: 8, base: 0x400, offset: -0x200},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			val, rs1, rs2 := tc.val, tc.rs1, tc.rs2
+			base, offset := tc.base, tc.offset
+			inst := encodeS(offset, rs2, rs1, funct3, opcode)
+			instName := fmt.Sprintf("SB x%d, %x(x%d)", rs2, offset, rs1)
+
+			m := main.NewMachine(main.WithMemSize(4096))
+			m.X[rs1] = main.RAMBase + uint64(base)
+			m.X[rs2] = uint64(val)
+			binary.LittleEndian.PutUint32(m.Mem, inst)
+
+			if err := m.Step(); err != nil {
+				t.Fatalf("%s: %v", instName, err)
+			}
+			if got, want := m.Mem[base+offset], uint8(val); got != want {
+				t.Fatalf("%s, got: %x, want: %x", instName, got, want)
+			}
+		})
+	}
+}
+
+// TestSBOutOfBounds tests that out-of-bounds store returns an error.
+func TestSBOutOfBounds(t *testing.T) {
+	opcode, funct3 := int(main.OpCodeStore), int(main.Funct3StoreSB)
+	val, rs1, rs2 := 42, 1, 2
+	base, offset := 0x100, -0x200
+	inst := encodeS(offset, rs2, rs1, funct3, opcode)
+	instName := fmt.Sprintf("SB x%d, %x(x%d)", rs2, offset, rs1)
+
+	m := main.NewMachine(main.WithMemSize(4096))
+	m.X[rs1] = main.RAMBase + uint64(base)
+	m.X[rs2] = uint64(val)
+	binary.LittleEndian.PutUint32(m.Mem, inst)
+
+	if err := m.Step(); err == nil {
+		t.Fatalf("%s: expected error, got nil", instName)
+	}
+}
+
+// encodeI encodes an I-type instruction.
+//
+// Layout:
+//
+//	imm     [31:20] (12 bits)
+//	rs1     [19:15] (5 bits)
+//	funct3  [14:12] (3 bits)
+//	rd      [11:7]  (5 bits)
+//	opcode  [6:0]   (7 bits)
 func encodeI(imm, rs1, funct3, rd, opcode int) uint32 {
-	val := uint32(imm)<<20 |
+	val := uint32(imm&0b1111_1111_1111)<<20 |
 		uint32(rs1&0b0001_1111)<<15 |
 		uint32(funct3&0b0000_0111)<<12 |
 		uint32(rd&0b0001_1111)<<7 |
 		uint32(opcode&0b0111_1111)
+	return val
+}
+
+// encodeS encodes an S-type instruction.
+//
+// Layout:
+//
+//	imm[11:5]  [31:25] (7 bits)
+//	rs2        [24:20] (5 bits)
+//	rs1        [19:15] (5 bits)
+//	funct3     [14:12] (3 bits)
+//	imm[4:0]   [11:7]  (5 bits)
+//	opcode     [6:0]   (7 bits)
+func encodeS(imm, rs2, rs1, funct3, opcode int) uint32 {
+	val := ((uint32(imm)>>5)&0b0111_1111)<<25 |
+		(uint32(rs2)&0b0001_1111)<<20 |
+		(uint32(rs1)&0b0001_1111)<<15 |
+		(uint32(funct3)&0b0111)<<12 |
+		(uint32(imm)&0b0001_1111)<<7 |
+		(uint32(opcode) & 0b0111_1111)
 	return val
 }
