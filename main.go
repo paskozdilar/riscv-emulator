@@ -368,55 +368,56 @@ func (m Memory) Store8(addr uint64, val uint8) (ok bool) {
 
 // OpCode is the 7-bit opcode field (bits [6:0]) present in every 32-bit
 // RISC-V instruction.
+//
+//	Code  Name    Fmt  Syntax              Semantics
+//	0x03  LOAD    I    <op> rd, imm(rs1)   rd = mem[rs1 + imm]
+//	0x13  OP-IMM  I    <op> rd, rs1, imm   rd = rs1 <op> imm
+//	0x17  AUIPC   U    AUIPC rd, imm       rd = pcInst + (imm << 12)
+//	0x23  STORE   S    <op> rs2, imm(rs1)  mem[rs1 + imm] = rs2
+//	0x37  LUI     U    LUI rd, imm         rd = imm << 12
+//	0x63  BRANCH  B    <op> rs1, rs2, imm  pc = pcInst + imm if rs1 <op> rs2
 type OpCode uint8
 
 const (
-	OpCodeLoad   OpCode = 0x03 // LOAD    I-type  rd = mem[rs1 + imm]
-	OpCodeImm    OpCode = 0x13 // OP-IMM  I-type  rd = rs1 <funct3> imm
-	OpCodeAUIPC  OpCode = 0x17 // AUIPC   U-type  rd = pcInst + imm
-	OpCodeStore  OpCode = 0x23 // STORE   S-type  mem[rs1 + imm] = rs2
-	OpCodeLUI    OpCode = 0x37 // LUI     U-type  rd = imm (upper 20 bits, lower 12 bits zeroed)
-	OpCodeBranch OpCode = 0x63 // BRANCH  B-type  pc = pcInst + imm if rs1 <funct3> rs2
+	OpCodeLoad   OpCode = 0x03 // LOAD
+	OpCodeImm    OpCode = 0x13 // OP-IMM
+	OpCodeAUIPC  OpCode = 0x17 // AUIPC
+	OpCodeStore  OpCode = 0x23 // STORE
+	OpCodeLUI    OpCode = 0x37 // LUI
+	OpCodeBranch OpCode = 0x63 // BRANCH
 )
 
-// Funct3Load is the 3-bit funct3 field for OP-LOAD (0x03)
-//
-// All instructions under this major opcode compute rd = mem[rs1 + imm]
+// Funct3Load is the 3-bit funct3 field for OP-LOAD (0x03) I-type instructions.
 type Funct3Load uint8
 
 const (
-	Funct3LoadLBU Funct3Load = 0x4 // Load byte unsigned (8-bit, zero-extended)
+	Funct3LoadLBU Funct3Load = 0x4 // LBU - Load byte unsigned
 )
 
-// Funct3Imm is the 3-bit funct3 field for OP-IMM (0x13) instructions.
-//
-// All instructions under this major opcode compute rd = rs1 <funct3> imm
+// Funct3Imm is the 3-bit funct3 field for OP-IMM (0x13) I-type instructions.
 type Funct3Imm uint8
 
 const (
-	Funct3ImmADDI Funct3Imm = 0x0 // Add immediate
+	Funct3ImmADDI Funct3Imm = 0x0 // ADDI - Add immediate
 )
 
-// Funct3Store is the 3-bit funct3 field for the OP-STORE (0x23) instructions.
-//
-// All instructions under this major opcode write mem[rs1 + imm] = rs2 (truncated to
-// <funct3> width).
+// Funct3Store is the 3-bit funct3 field for the OP-STORE (0x23) S-type
+// instructions.
 type Funct3Store uint8
 
 const (
-	Funct3StoreSB Funct3Store = 0x0 // Store byte (8-bit)
+	Funct3StoreSB Funct3Store = 0x0 // SB - Store byte (8-bit)
 	// Funct3StoreSH Funct3Store = 0x1 // Store half-word (16-bit)
 	// Funct3StoreSW Funct3Store = 0x2 // Store word (32-bit)
 	// Funct3StoreSD Funct3Store = 0x3 // Store double-word (64-bit)
 )
 
-// Funct3Branch is the 3-bit funct3 field for the BRANCH (0x63) instructions.
-//
-// All instructions under this major opcode set pc = pcInst + imm if rs1 <funct3> rs2
+// Funct3Branch is the 3-bit funct3 field for the BRANCH (0x63) B-type
+// instructions.
 type Funct3Branch uint8
 
 const (
-	Funct3BranchBNE Funct3Branch = 0x1 // Branch if not equal
+	Funct3BranchBNE Funct3Branch = 0x1 // BNE - Branch if not equal
 )
 
 // Inst represents a raw 32-bit RISC-V instruction.
