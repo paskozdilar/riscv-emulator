@@ -8,6 +8,8 @@ import (
 	main "github.com/paskozdilar/riscv-emulator"
 )
 
+const MemSize = 4096
+
 // TestLBU tests basic operations of LBU.
 // Syntax: LBU rd, imm(rs1)
 // Semantics: rd = zero_extend(mem[rs1 + imm])
@@ -31,17 +33,23 @@ func TestLBU(t *testing.T) {
 			inst := encodeI(offset, rs1, funct3, rd, opcode)
 			instName := fmt.Sprintf("LBU x%d, %x(x%d)", rd, offset, rs1)
 
-			m := main.NewMachine(main.WithMemSize(4096))
+			m := main.NewMachine(main.WithMemSize(MemSize))
 			m.X[rs1] = main.RAMBase + uint64(base)
-			m.X[rd] = uint64(val) ^ 0xffffffffffffffff
+			if rd != rs1 {
+				m.X[rd] = uint64(val) ^ 0xffffffffffffffff
+			}
 			m.Mem[base+offset] = uint8(val)
 			binary.LittleEndian.PutUint32(m.Mem, inst)
 
+			pcInst := m.PC
 			if err := m.Step(); err != nil {
 				t.Fatalf("%s: %v", instName, err)
 			}
 			if got, want := m.X[rd], uint64(val); got != want {
-				t.Fatalf("%s, got: %d, want: %d", instName, got, want)
+				t.Fatalf("%s, got: %x, want: %x", instName, got, want)
+			}
+			if got, want := m.PC, pcInst+4; got != want {
+				t.Fatalf("PC check, got: %x, want: %x", got, want)
 			}
 		})
 	}
@@ -55,7 +63,7 @@ func TestLBUZeroDest(t *testing.T) {
 	inst := encodeI(offset, rs1, funct3, rd, opcode)
 	instName := fmt.Sprintf("LBU x%d, %x(x%d)", rd, offset, rs1)
 
-	m := main.NewMachine(main.WithMemSize(4096))
+	m := main.NewMachine(main.WithMemSize(MemSize))
 	m.X[rs1] = main.RAMBase + uint64(base)
 	m.Mem[base+offset] = uint8(val)
 	binary.LittleEndian.PutUint32(m.Mem, inst)
@@ -64,7 +72,7 @@ func TestLBUZeroDest(t *testing.T) {
 		t.Fatalf("%s: %v", instName, err)
 	}
 	if got, want := m.X[rd], uint64(0); got != want {
-		t.Fatalf("%s, got: %d, want: %d", instName, got, want)
+		t.Fatalf("%s, got: %x, want: %x", instName, got, want)
 	}
 }
 
@@ -76,7 +84,7 @@ func TestLBUOutOfBounds(t *testing.T) {
 	inst := encodeI(offset, rs1, funct3, rd, opcode)
 	instName := fmt.Sprintf("LBU x%d, %x(x%d)", rd, offset, rs1)
 
-	m := main.NewMachine(main.WithMemSize(4096))
+	m := main.NewMachine(main.WithMemSize(MemSize))
 	m.X[rs1] = main.RAMBase + uint64(base)
 	binary.LittleEndian.PutUint32(m.Mem, inst)
 
@@ -107,16 +115,22 @@ func TestADDI(t *testing.T) {
 			inst := encodeI(imm, rs1, funct3, rd, opcode)
 			instName := fmt.Sprintf("ADDI x%d, x%d, %x", rd, rs1, imm)
 
-			m := main.NewMachine(main.WithMemSize(4096))
+			m := main.NewMachine(main.WithMemSize(MemSize))
 			m.X[rs1] = uint64(val - imm)
-			m.X[rd] = uint64(val) ^ 0xffffffffffffffff
+			if rd != rs1 {
+				m.X[rd] = uint64(val) ^ 0xffffffffffffffff
+			}
 			binary.LittleEndian.PutUint32(m.Mem, inst)
 
+			pcInst := m.PC
 			if err := m.Step(); err != nil {
 				t.Fatalf("%s: %v", instName, err)
 			}
 			if got, want := m.X[rd], uint64(val); got != want {
-				t.Fatalf("%s, got: %d, want: %d", instName, got, want)
+				t.Fatalf("%s, got: %x, want: %x", instName, got, want)
+			}
+			if got, want := m.PC, pcInst+4; got != want {
+				t.Fatalf("PC check, got: %x, want: %x", got, want)
 			}
 		})
 	}
@@ -130,7 +144,7 @@ func TestADDIZeroDest(t *testing.T) {
 	inst := encodeI(imm, rs1, funct3, rd, opcode)
 	instName := fmt.Sprintf("ADDI x%d, x%d, %x", rd, rs1, imm)
 
-	m := main.NewMachine(main.WithMemSize(4096))
+	m := main.NewMachine(main.WithMemSize(MemSize))
 	m.X[rs1] = uint64(val - imm)
 	binary.LittleEndian.PutUint32(m.Mem, inst)
 
@@ -138,7 +152,7 @@ func TestADDIZeroDest(t *testing.T) {
 		t.Fatalf("%s: %v", instName, err)
 	}
 	if got, want := m.X[rd], uint64(0); got != want {
-		t.Fatalf("%s, got: %d, want: %d", instName, got, want)
+		t.Fatalf("%s, got: %x, want: %x", instName, got, want)
 	}
 }
 
@@ -165,16 +179,23 @@ func TestSB(t *testing.T) {
 			inst := encodeS(offset, rs2, rs1, funct3, opcode)
 			instName := fmt.Sprintf("SB x%d, %x(x%d)", rs2, offset, rs1)
 
-			m := main.NewMachine(main.WithMemSize(4096))
+			m := main.NewMachine(main.WithMemSize(MemSize))
 			m.X[rs1] = main.RAMBase + uint64(base)
 			m.X[rs2] = uint64(val)
 			binary.LittleEndian.PutUint32(m.Mem, inst)
 
+			pcInst := m.PC
 			if err := m.Step(); err != nil {
 				t.Fatalf("%s: %v", instName, err)
 			}
 			if got, want := m.Mem[base+offset], uint8(val); got != want {
 				t.Fatalf("%s, got: %x, want: %x", instName, got, want)
+			}
+			if got, want := m.Mem[base+offset+1], uint8(0); got != want {
+				t.Fatalf("%s spilled, got: %x, want: %x", instName, got, want)
+			}
+			if got, want := m.PC, pcInst+4; got != want {
+				t.Fatalf("PC check, got: %x, want: %x", got, want)
 			}
 		})
 	}
@@ -184,17 +205,28 @@ func TestSB(t *testing.T) {
 func TestSBOutOfBounds(t *testing.T) {
 	opcode, funct3 := int(main.OpCodeStore), int(main.Funct3StoreSB)
 	val, rs1, rs2 := 42, 1, 2
-	base, offset := 0x100, -0x200
-	inst := encodeS(offset, rs2, rs1, funct3, opcode)
-	instName := fmt.Sprintf("SB x%d, %x(x%d)", rs2, offset, rs1)
+	tests := []struct {
+		name         string
+		base, offset int
+	}{
+		{name: "under ram base", base: 0x100, offset: -0x200},
+		{name: "above mem size", base: MemSize - 0x100, offset: 0x200},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base, offset := tc.base, tc.offset
+			inst := encodeS(offset, rs2, rs1, funct3, opcode)
+			instName := fmt.Sprintf("SB x%d, %x(x%d)", rs2, offset, rs1)
 
-	m := main.NewMachine(main.WithMemSize(4096))
-	m.X[rs1] = main.RAMBase + uint64(base)
-	m.X[rs2] = uint64(val)
-	binary.LittleEndian.PutUint32(m.Mem, inst)
+			m := main.NewMachine(main.WithMemSize(MemSize))
+			m.X[rs1] = main.RAMBase + uint64(base)
+			m.X[rs2] = uint64(val)
+			binary.LittleEndian.PutUint32(m.Mem, inst)
 
-	if err := m.Step(); err == nil {
-		t.Fatalf("%s: expected error, got nil", instName)
+			if err := m.Step(); err == nil {
+				t.Fatalf("%s: expected error, got nil", instName)
+			}
+		})
 	}
 }
 
