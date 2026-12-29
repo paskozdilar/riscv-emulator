@@ -361,6 +361,54 @@ func TestLUIZeroDest(t *testing.T) {
 	}
 }
 
+// TestBNE tests basic operations of LUI.
+// Syntax: BNE rs1, rs2, imm
+// Semantics: pc = pcInst + imm if rs1 != rs2
+func TestBNE(t *testing.T) {
+	opcode, funct3 := int(main.OpCodeBranch), int(main.Funct3BranchBNE)
+	tests := []struct {
+		name           string
+		pc, rs1, rs2   int
+		rs1Val, rs2Val uint64
+		offset         int
+	}{
+		{name: "positive offset", pc: 0x100, rs1: 1, rs2: 2, rs1Val: 1, rs2Val: 2, offset: 0x10},
+		{name: "negative offset", pc: 0x100, rs1: 3, rs2: 4, rs1Val: 1, rs2Val: 2, offset: -0x10},
+		{name: "zero rs2", pc: 0x100, rs1: 5, rs2: 0, rs1Val: 1, rs2Val: 0, offset: 0x14},
+		{name: "imm bit 11", pc: 0x0, rs1: 1, rs2: 2, rs1Val: 10, rs2Val: 20, offset: 0x800},
+		{name: "imm bit 12", pc: 0x900, rs1: 1, rs2: 2, rs1Val: 10, rs2Val: 20, offset: -0x804},
+		{name: "equal values", pc: 0x100, rs1: 1, rs2: 2, rs1Val: 42, rs2Val: 42, offset: 0x10},
+		{name: "same register", pc: 0x100, rs1: 3, rs2: 3, rs1Val: 42, rs2Val: 42, offset: 0x10},
+		{name: "both zero", pc: 0x100, rs1: 0, rs2: 0, rs1Val: 0, rs2Val: 0, offset: -0x10},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pc, rs1, rs2, offset := tc.pc, tc.rs1, tc.rs2, tc.offset
+			inst := encodeB(offset, rs2, rs1, funct3, opcode)
+			instName := fmt.Sprintf("BNE x%d, x%d, %x", rs1, rs2, offset)
+
+			m := main.NewMachine(main.WithMemSize(MemSize))
+			m.PC = main.RAMBase + uint64(pc)
+			m.X[rs1] = tc.rs1Val
+			m.X[rs2] = tc.rs2Val
+			binary.LittleEndian.PutUint32(m.Mem[pc:], inst)
+
+			pcInst := m.PC
+			if err := m.Step(); err != nil {
+				t.Fatalf("%s: %v", instName, err)
+			}
+			want := pcInst + 4
+			if tc.rs1Val != tc.rs2Val {
+				want = pcInst + uint64(int64(offset))
+			}
+			if got := m.PC; got != want {
+				t.Fatalf("PC check for %s, got: %x, want: %x", instName, got, want)
+			}
+		})
+	}
+}
+
 // encodeI encodes an I-type instruction.
 //
 // Layout:
@@ -409,6 +457,31 @@ func encodeS(imm, rs2, rs1, funct3, opcode int) uint32 {
 		(uint32(rs1)&0b0001_1111)<<15 |
 		(uint32(funct3)&0b0111)<<12 |
 		(uint32(imm)&0b0001_1111)<<7 |
+		(uint32(opcode) & 0b0111_1111)
+	return val
+}
+
+// encodeB encodes a B-type instruction.
+//
+// Layout:
+//
+//	imm[12]    [31]        (1 bit)
+//	imm[10:5]  [30:25]     (6 bits)
+//	rs2        [24:20] (5 bits)
+//	rs1        [19:15] (5 bits)
+//	funct3     [14:12] (3 bits)
+//	imm[4:1]   [11:8]      (4 bits)
+//	imm[11]    [7]         (1 bit)
+//	opcode     [6:0]   (7 bits)
+//	imm[0]     implicit 0  (1 bit)
+func encodeB(imm, rs2, rs1, funct3, opcode int) uint32 {
+	val := ((uint32(imm)>>12)&0b0001)<<31 |
+		((uint32(imm)>>5)&0b0011_1111)<<25 |
+		(uint32(rs2)&0b0001_1111)<<20 |
+		(uint32(rs1)&0b0001_1111)<<15 |
+		(uint32(funct3)&0b0111)<<12 |
+		((uint32(imm)>>1)&0b1111)<<8 |
+		((uint32(imm)>>11)&0b0001)<<7 |
 		(uint32(opcode) & 0b0111_1111)
 	return val
 }
